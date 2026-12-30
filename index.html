@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AM Motion</title>
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap">
+<style>
+/* layout: header tabs, stage on top, tool panel below */
+:root{--bg:#0f1115;--panel:#181b22;--line:#2b303b;--fg:#eef0f4;--mut:#9aa3b2;--acc:#b44cff;--ink:#fff;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:Cairo,system-ui,sans-serif;direction:rtl}
+.wrap{max-width:760px;margin:0 auto;padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:12px}
+h1{font-size:20px;margin:0;font-weight:800}h3{margin:8px 0 0;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,.file,select,input[type=text]{font:inherit;font-size:13px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;text-decoration:none}
+button.on{background:var(--acc);color:var(--ink);border-color:var(--acc);font-weight:600}
+.main{background:var(--acc);color:var(--ink);border-color:var(--acc);font-weight:800}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.stage{background:#000;border-radius:12px;min-height:220px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+#view{max-width:100%;max-height:52vh;display:block}
+#empty{position:absolute;text-align:center;color:#9aa3b2;padding:16px}
+label.s{display:grid;grid-template-columns:90px 1fr 42px;gap:8px;align-items:center;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--acc);direction:ltr}
+output{color:var(--mut);font-variant-numeric:tabular-nums;direction:ltr}
+.box{display:flex;flex-direction:column;gap:8px}
+.clip{border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--panel)}
+.clip.sel{border-color:var(--acc)}
+.tool{border-bottom:1px solid var(--line);padding-block:10px}
+.tool p{margin:4px 0;font-size:13px;color:var(--mut)}
+.tool a{color:var(--acc)}
+#msg{font-size:13px;color:var(--mut);min-height:1.4em}
+</style>
+<style>body{margin:0;min-height:100vh}*{box-sizing:border-box}[hidden]{display:none!important}img{max-width:100%}</style>
+</head>
+<body>
+<div class="wrap">
+<header class="row" style="justify-content:space-between"><div class="row"><img src="icon-192.png" alt="" width="36" height="36" style="border-radius:8px"><h1 dir="ltr">AM Motion</h1></div>
+<nav class="row"><button data-tab="edit" class="on">المحرر</button><button data-tab="guide">دليل الأدوات</button></nav></header>
+
+<section id="edit" class="box">
+<div class="row">
+<label class="file main">+ صور أو فيديو<input id="add" type="file" accept="image/*,video/*" multiple></label>
+<label class="file">♪ موسيقى<input id="music" type="file" accept="audio/*"></label>
+<button id="demo">جرّب بمثال</button>
+</div>
+<div class="stage"><canvas id="view" width="1280" height="720"></canvas><div id="empty">ضيف صورة أو فيديو من فوق، أو اضغط «جرّب بمثال»</div></div>
+<div class="row"><button id="play">▶ تشغيل</button><output id="time">0.0 / 0.0</output><span style="flex:1"></span>
+<button id="png">حفظ صورة</button><button id="rec" class="main">تصدير فيديو</button></div>
+<div id="msg" role="status"></div>
+<nav class="row" id="panels"></nav>
+<div id="p-clips" class="box"></div>
+<div id="p-color" class="box" hidden></div>
+<div id="p-fx" class="box" hidden></div>
+<div id="p-text" class="box" hidden>
+<input type="text" id="txt" placeholder="اكتب النص هنا" aria-label="النص">
+<div class="row"><label>اللون <input type="color" id="tcol" value="#ffffff"></label>
+<select id="tanim" aria-label="حركة النص"><option value="none">ثابت</option><option value="fade">ظهور تدريجي</option><option value="pop">نطة</option><option value="slide">انزلاق</option><option value="type">كتابة حرف حرف</option></select></div>
+<div id="tsl" class="box"></div></div>
+<div id="p-out" class="box" hidden>
+<h3>المقاس</h3><div class="row" id="ratios"></div>
+<h3>جودة التصدير</h3><div class="row" id="quals"></div></div>
+</section>
+
+<section id="guide" class="box" hidden></section>
+<footer style="font-size:12px"><a style="color:var(--mut)" href="privacy.html">سياسة الخصوصية</a></footer>
+</div>
+<script>
+const $=s=>document.querySelector(s),el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const view=$('#view'),ctx=view.getContext('2d');
+const gc=document.createElement('canvas'),gl=gc.getContext('webgl',{preserveDrawingBuffer:true,premultipliedAlpha:false});
+const COLOR=[['bright','السطوع',-50,50,0],['contrast','التباين',-50,50,0],['sat','التشبع',-100,100,0],['temp','الحرارة',-50,50,0],['hue','تدوير اللون',-180,180,0],['fade','بهتان سينمائي',0,100,0]];
+const FX=[['blur','بلور',0,100,0],['mblur','موشن بلور',0,95,0],['sharp','توضيح الحدة',0,100,0],['vig','تعتيم الأطراف',0,100,0],['grain','حبيبات فيلم',0,100,0],['rgb','انزياح RGB',0,100,0],['shake','اهتزاز',0,100,0],['glitch','جليتش',0,100,0],['flash','فلاش بين المقاطع',0,100,0]];
+const PRESETS={'أصلي':{},'سينمائي':{contrast:18,sat:-10,temp:-12,fade:20,vig:45},'دافئ':{temp:28,sat:15,bright:4},'أبيض وأسود':{sat:-100,contrast:22,grain:25},'نيون':{sat:70,contrast:25,hue:-20,rgb:20},'CC حاد':{sharp:65,contrast:20,sat:25},'قديم':{fade:45,temp:20,grain:55,sat:-35},'إيديت':{sharp:40,contrast:18,shake:25,rgb:15,flash:60,mblur:35}};
+const S={};[...COLOR,...FX].forEach(c=>S[c[0]]=c[4]);
+const T={size:8,y:80};
+let clips=[],sel=0,t=0,playing=false,ratio='16:9',height=720,audio=null,recording=false,last=0,dirty=true;
+
+/* WebGL */
+let prog,tex,U={};
+if(gl){
+const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
+prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;v.y=1.-v.y;gl_Position=vec4(p,0,1);}'));
+gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec2 v;uniform sampler2D s;uniform vec2 px;
+uniform float bright,contrast,sat,temp,hue,fade,blur,sharp,vig,grain,rgb,glitch,tm;
+float rnd(vec2 c){return fract(sin(dot(c,vec2(12.9898,78.233)))*43758.5453);}
+void main(){vec2 u=v;
+float band=floor(u.y*18.);if(glitch>0.&&rnd(vec2(band,floor(tm*12.)))>1.-glitch*.25)u.x+=(rnd(vec2(band,tm))-.5)*.15*glitch;
+vec3 c=texture2D(s,u).rgb;
+if(blur>0.){vec3 a=c;for(int i=1;i<=32;i++){float f=float(i);float r=sqrt(f/32.)*blur*.04;float an=f*2.39996;a+=texture2D(s,u+vec2(cos(an),sin(an)*px.x/px.y)*r).rgb;}c=a/33.;}
+if(sharp>0.){vec3 n=texture2D(s,u+vec2(px.x,0)).rgb+texture2D(s,u-vec2(px.x,0)).rgb+texture2D(s,u+vec2(0,px.y)).rgb+texture2D(s,u-vec2(0,px.y)).rgb;c+=(c*4.-n)*sharp;}
+if(rgb>0.){c.r=mix(c.r,texture2D(s,u+vec2(rgb*.015,0)).r,.9);c.b=mix(c.b,texture2D(s,u-vec2(rgb*.015,0)).b,.9);}
+c+=bright;c=(c-.5)*(1.+contrast)+.5;
+float l=dot(c,vec3(.299,.587,.114));c=mix(vec3(l),c,1.+sat);
+c.r+=temp*.2;c.b-=temp*.2;
+if(hue!=0.){vec3 k=vec3(.57735);float ca=cos(hue);c=c*ca+cross(k,c)*sin(hue)+k*dot(k,c)*(1.-ca);}
+c=mix(c,c*.75+.14,fade);
+c*=1.-vig*smoothstep(.25,.75,length(v-.5));
+c+=(rnd(v+fract(tm))-.5)*grain*.3;
+gl_FragColor=vec4(c,1);}`));
+gl.linkProgram(prog);gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const a=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+[[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]].forEach(([k,v])=>gl.texParameteri(gl.TEXTURE_2D,k,v));
+}
+const src=document.createElement('canvas'),sx=src.getContext('2d');
+
+const len=c=>c.type==='video'?Math.max(.1,(c.out-c.in)/c.speed):c.dur;
+const total=()=>clips.reduce((a,c)=>a+len(c),0);
+function at(time){let s=0;for(let i=0;i<clips.length;i++){const d=len(clips[i]);if(time<s+d||i===clips.length-1)return{c:clips[i],i,local:Math.min(d,time-s)};s+=d}return null}
+function size(){const[a,b]=ratio.split(':').map(Number);let h=height,w=Math.round(h*a/b/2)*2;view.width=gc.width=src.width=w;view.height=gc.height=src.height=h;dirty=true}
+
+function draw(){
+ const p=at(t);$('#empty').hidden=!!p;
+ if(!p){ctx.clearRect(0,0,view.width,view.height);return}
+ const{c,i,local}=p,w=view.width,h=view.height,el_=c.el,d=len(c);
+ const mw=el_.videoWidth||el_.width,mh=el_.videoHeight||el_.height;if(!mw)return;
+ const k=local/d;let z=c.motion==='in'?1+.25*k:c.motion==='out'?1.25-.25*k:c.motion==='punch'?1+.3*Math.pow(Math.max(0,1-local*3),2):1;
+ const sh=S.shake/100*h*.025;z*=1+S.shake/100*.06;
+ sx.fillStyle='#000';sx.fillRect(0,0,w,h);sx.save();sx.translate(w/2+Math.sin(t*47)*sh,h/2+Math.cos(t*61)*sh);
+ sx.rotate(c.rot*Math.PI/2);sx.scale(c.flip?-1:1,1);
+ const bw=c.rot%2?h:w,bh=c.rot%2?w:h,sc=(c.fit==='contain'?Math.min:Math.max)(bw/mw,bh/mh)*z;
+ sx.drawImage(el_,-mw*sc/2,-mh*sc/2,mw*sc,mh*sc);sx.restore();
+ let out=src;
+ if(gl){gl.viewport(0,0,w,h);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+  const u=(n,...v)=>gl['uniform'+v.length+'f'](U[n]||(U[n]=gl.getUniformLocation(prog,n)),...v);
+  u('px',1/w,1/h);u('tm',t);
+  for(const n of['bright','contrast','sat','temp','fade','blur','sharp','vig','grain','rgb','glitch'])u(n,S[n]/100);
+  u('hue',S.hue*Math.PI/180);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);out=gc}
+ ctx.globalAlpha=playing&&S.mblur?1-S.mblur/100*.85:1;ctx.drawImage(out,0,0);ctx.globalAlpha=1;
+ if(S.flash&&i>0&&local<.25&&playing){ctx.fillStyle=`rgba(255,255,255,${S.flash/100*(1-local/.25)})`;ctx.fillRect(0,0,w,h)}
+ drawText(w,h);
+}
+function drawText(w,h){
+ let s=$('#txt').value;if(!s)return;const a=$('#tanim').value,k=playing?Math.min(1,t/.8):1;
+ if(a==='type')s=[...s].slice(0,Math.ceil([...s].length*(playing?Math.min(1,t/1.5):1))).join('');
+ let fs=h*T.size/100,y=h*T.y/100,x=w/2;
+ ctx.save();if(a==='fade')ctx.globalAlpha=k;if(a==='pop')fs*=k<1?.4+.6*k+Math.sin(k*Math.PI)*.25:1;if(a==='slide')x+=(1-k*(2-k))*w;
+ ctx.font=`800 ${fs}px Cairo, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction='rtl';
+ ctx.lineJoin='round';ctx.lineWidth=fs*.14;ctx.strokeStyle='rgba(0,0,0,.75)';ctx.strokeText(s,x,y,w*.94);
+ ctx.fillStyle=$('#tcol').value;ctx.fillText(s,x,y,w*.94);ctx.restore();
+}
+
+function sync(){
+ const p=at(t);
+ clips.forEach(c=>{if(c.type!=='video')return;
+  if(!p||c!==p.c){c.el.pause();return}
+  const want=c.in+p.local*c.speed;c.el.playbackRate=c.speed;
+  if(playing){if(Math.abs(c.el.currentTime-want)>.3)c.el.currentTime=want;if(c.el.paused)c.el.play().catch(()=>{c.el.muted=true;c.el.play().catch(()=>{})})}
+  else{c.el.pause();if(Math.abs(c.el.currentTime-want)>.03)c.el.currentTime=want}});
+}
+function loop(now){
+ const dt=Math.min(.1,(now-last)/1000||0);last=now;
+ if(playing){const p=at(t);
+  if(!(p&&p.c.type==='video'&&(p.c.el.seeking||p.c.el.readyState<2)))t+=dt;
+  if(t>=total()){t=recording?total():0;if(recording)stopRec();else stop()}
+ }
+ sync();
+ if(playing||dirty||clips.some(c=>c.type==='video')){draw();dirty=false}
+ $('#time').textContent=`${t.toFixed(1)} / ${total().toFixed(1)}`;
+ requestAnimationFrame(loop);
+}
+function play(){if(!clips.length)return msg('ضيف صورة أو فيديو أولاً');if(t>=total()-.05)t=0;playing=true;$('#play').textContent='❚❚ إيقاف';if(audio){audio.currentTime=t;audio.play().catch(()=>{})}}
+function stop(){playing=false;dirty=true;$('#play').textContent='▶ تشغيل';audio&&audio.pause()}
+const msg=s=>$('#msg').textContent=s;
+
+/* media */
+function addImage(el_,name){clips.push({type:'image',el:el_,name,dur:3,motion:'none',rot:0,flip:false,fit:'cover'});sel=clips.length-1;renderClips();dirty=true}
+$('#add').onchange=async e=>{
+ for(const f of e.target.files){const url=URL.createObjectURL(f);
+  try{if(f.type.startsWith('video')){
+    const v=el('video',{src:url,playsInline:true,preload:'auto'});
+    await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no;v.load()});
+    const d=isFinite(v.duration)?v.duration:10;
+    clips.push({type:'video',el:v,name:f.name,in:0,out:d,max:d,speed:1,motion:'none',rot:0,flip:false,fit:'cover'});sel=clips.length-1;v.onseeked=()=>dirty=true;renderClips();dirty=true;
+   }else{const im=new Image();im.src=url;await im.decode();addImage(im,f.name)}
+  }catch{msg('ما قدرتش نفتح الملف: '+f.name)}}
+ e.target.value='';
+};
+$('#music').onchange=e=>{const f=e.target.files[0];if(!f)return;stop();audio=new Audio(URL.createObjectURL(f));audio.loop=true;msg('انضافت الموسيقى: '+f.name)};
+$('#demo').onclick=()=>{
+ [['#2b1055','#ff6a88','مثال ١'],['#003b46','#35e0c2','مثال ٢']].forEach(([a,b,n])=>{
+  const c=el('canvas',{width:1280,height:720}),x=c.getContext('2d'),g=x.createLinearGradient(0,0,1280,720);g.addColorStop(0,a);g.addColorStop(1,b);x.fillStyle=g;x.fillRect(0,0,1280,720);
+  x.fillStyle='rgba(255,255,255,.8)';for(let i=0;i<9;i++){x.beginPath();x.arc(120+i*130,360+Math.sin(i)*180,20+i*6,0,7);x.fill()}
+  addImage(c,n);clips[clips.length-1].motion='in'});renderClips();
+};
+
+/* UI */
+function slider(label,min,max,val,on,step=1){
+ const o=el('output',{textContent:val}),i=el('input',{type:'range',min,max,step,value:val});
+ i.oninput=()=>{o.textContent=i.value;on(+i.value);dirty=true};
+ return el('label',{className:'s'},el('span',{textContent:label}),i,o);
+}
+function chips(items,cur,on){return items.map(([v,l])=>{const b=el('button',{textContent:l,className:v===cur?'on':''});b.onclick=()=>on(v);return b})}
+function renderClips(){
+ const box=$('#p-clips');box.replaceChildren();
+ if(!clips.length){box.append(el('div',{textContent:'المقاطع تظهر هنا بالترتيب، وتقدر تقص وتسرّع وتحرّك كل واحد.'}));return}
+ clips.forEach((c,i)=>{
+  const head=el('button',{textContent:`${i+1}. ${c.name}`,className:i===sel?'on':''});
+  head.onclick=()=>{sel=i;stop();t=clips.slice(0,i).reduce((a,x)=>a+len(x),0)+.01;renderClips()};
+  const d=el('div',{className:'clip'+(i===sel?' sel':'')},head);
+  if(i===sel){
+   if(c.type==='video'){const m=+c.max.toFixed(1);
+    d.append(slider('البداية',0,m,+c.in.toFixed(1),v=>{c.in=Math.min(v,c.out-.1)},.1),slider('النهاية',0,m,+c.out.toFixed(1),v=>{c.out=Math.max(v,c.in+.1)},.1),slider('السرعة',.25,3,c.speed,v=>c.speed=v,.05));
+   }else d.append(slider('المدة (ث)',.3,15,c.dur,v=>c.dur=v,.1));
+   const set=(k,v)=>{c[k]=v;dirty=true;renderClips()};
+   d.append(el('div',{className:'row'},...chips([['none','بدون حركة'],['in','زوم داخل'],['out','زوم خارج'],['punch','ضربة زوم']],c.motion,v=>set('motion',v))));
+   const act=(l,f)=>{const b=el('button',{textContent:l});b.onclick=()=>{f();dirty=true;renderClips()};return b};
+   d.append(el('div',{className:'row'},
+    act('↻ تدوير',()=>c.rot=(c.rot+1)%4),act('⇋ قلب',()=>c.flip=!c.flip),act(c.fit==='cover'?'ملء الإطار':'كامل الصورة',()=>c.fit=c.fit==='cover'?'contain':'cover'),
+    act('قدّم',()=>{if(i){[clips[i-1],clips[i]]=[c,clips[i-1]];sel=i-1}}),
+    act('أخّر',()=>{if(i<clips.length-1){[clips[i+1],clips[i]]=[c,clips[i+1]];sel=i+1}}),
+    act('حذف',()=>{stop();c.type==='video'&&c.el.pause();clips.splice(i,1);sel=Math.max(0,i-1);t=0})));
+  }
+  box.append(d)});
+}
+function renderColor(active='أصلي'){
+ $('#p-color').replaceChildren(el('div',{className:'row'},...chips(Object.keys(PRESETS).map(k=>[k,k]),active,k=>{[...COLOR,...FX].forEach(c=>S[c[0]]=c[4]);Object.assign(S,PRESETS[k]);renderColor(k);renderFx();dirty=true})),
+  ...COLOR.map(([k,l,a,b])=>slider(l,a,b,S[k],v=>S[k]=v)));
+}
+function renderFx(){$('#p-fx').replaceChildren(...FX.map(([k,l,a,b])=>slider(l,a,b,S[k],v=>S[k]=v)),el('small',{textContent:'الموشن بلور والفلاش يبانوا وقت التشغيل.'}))}
+function renderOut(){
+ $('#ratios').replaceChildren(...chips([['16:9','يوتيوب 16:9'],['9:16','تيك توك 9:16'],['1:1','مربع'],['4:5','انستقرام 4:5']],ratio,v=>{stop();ratio=v;size();renderOut()}));
+ $('#quals').replaceChildren(...chips([[720,'720p'],[1080,'1080p'],[2160,'4K (للأجهزة القوية)']],height,v=>{stop();height=v;size();renderOut()}));
+}
+const PANELS=[['clips','المقاطع'],['color','الألوان'],['fx','التأثيرات'],['text','النص'],['out','المقاس والجودة']];
+function panel(id){PANELS.forEach(([p])=>$('#p-'+p).hidden=p!==id);$('#panels').replaceChildren(...chips(PANELS,id,panel))}
+$('#tsl').append(slider('الحجم',3,20,8,v=>T.size=v),slider('الموضع',8,92,80,v=>T.y=v));
+['txt','tcol','tanim'].forEach(i=>$('#'+i).oninput=()=>dirty=true);
+$('#play').onclick=()=>{if(!recording)playing?stop():play()};
+
+/* export */
+function save(blob,filename){
+ const url=URL.createObjectURL(blob),a=el('a',{href:url,download:filename});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ msg('تم التنزيل، دور عليه في مجلد التنزيلات')
+}
+$('#png').onclick=()=>{if(!clips.length)return msg('ضيف صورة أو فيديو أولاً');stop();draw();view.toBlob(b=>save(b,'am-motion.png'),'image/png')};
+let mr=null,actx=null,dest=null,pending=null;const wired=new WeakSet();
+function wire(m){if(wired.has(m))return;const n=actx.createMediaElementSource(m);n.connect(dest);n.connect(actx.destination);wired.add(m)}
+$('#rec').onclick=async()=>{
+ if(recording){stopRec(true);return}
+ if(pending){const p=pending;save(p.blob,p.name);return}
+ if(!clips.length)return msg('ضيف صورة أو فيديو أولاً');
+ if(!window.MediaRecorder||!view.captureStream)return msg('جهازك ما يدعمش تصدير الفيديو. جرب متصفح كروم على الكمبيوتر.');
+ stop();t=0;
+ const stream=view.captureStream(30);
+ try{actx=actx||new AudioContext();dest=dest||actx.createMediaStreamDestination();await actx.resume();
+  clips.filter(c=>c.type==='video').forEach(c=>wire(c.el));if(audio)wire(audio);
+  dest.stream.getAudioTracks().forEach(a=>stream.addTrack(a))}catch{msg('التصدير بدون صوت على هذا الجهاز')}
+ const type=['video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+ const chunks=[];
+ try{mr=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:height*height*(height>1080?5:9)})}catch{return msg('تعذر بدء التسجيل. قلل الجودة.')}
+ mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+ mr.onstop=()=>{if(mr.cancel)return msg('ألغيت التصدير');
+  pending={blob:new Blob(chunks,{type}),name:'am-motion.'+(type.includes('mp4')?'mp4':'webm')};
+  $('#rec').textContent='⬇ حفظ الفيديو';msg('الفيديو جاهز، اضغط «حفظ الفيديو»')};
+ recording=true;draw();mr.start(500);play();$('#rec').textContent='إلغاء';msg('جاري التصدير… خلي الشاشة مفتوحة لين يكمل');
+};
+function stopRec(cancel){recording=false;mr.cancel=cancel;mr.stop();stop();$('#rec').textContent='تصدير فيديو'}
+// أي تعديل بعد التصدير يرجّع زر التصدير
+$('#edit').addEventListener('input',reset);$('#edit').addEventListener('click',e=>{if(e.target.closest('#rec,#png,#panels,#play'))return;if(e.target.closest('button'))reset()});
+function reset(){if(pending){pending=null;$('#rec').textContent='تصدير فيديو'}}
+
+/* guide */
+const TOOLS=[
+['After Effects','موشن جرافيك ومؤثرات احترافية. مدفوع باشتراك.','https://www.adobe.com/products/aftereffects.html','بديل مجاني: Blender أو DaVinci Resolve'],
+['CapCut','مونتاج سريع وقوالب. فيه نسخة مجانية واشتراك.','https://www.capcut.com','مناسب للبداية'],
+['Alight Motion','موشن وكي فريم على الجوال. مجاني بعلامة مائية، والاشتراك يشيلها.','https://alightmotion.com','متاح على أندرويد وiOS'],
+['Video Star','إيديتات على iPhone وiPad. مجاني مع مشتريات داخلية.','https://apps.apple.com/app/id438596432','iOS فقط، والنسخ «المعدلة» مش رسمية'],
+['Blur (f0e)','يضيف موشن بلور للفيديو. مجاني ومفتوح المصدر.','https://github.com/f0e/blur','للكمبيوتر'],
+['Topaz Video','رفع جودة الفيديو بالذكاء الاصطناعي. مدفوع.','https://www.topazlabs.com','بديل مجاني: Video2X'],
+['DaVinci Resolve','مونتاج وتلوين قوي، ونسخته المجانية ممتازة.','https://www.blackmagicdesign.com/products/davinciresolve','للكمبيوتر'],
+['Blender','ثلاثي الأبعاد ومؤثرات ومونتاج. مجاني.','https://www.blender.org','للكمبيوتر'],
+['Photopea','يشبه فوتوشوب ويشتغل في المتصفح. مجاني بإعلانات.','https://www.photopea.com','يفتح ملفات PSD']];
+$('#guide').append(...TOOLS.map(([n,d,u,x])=>el('div',{className:'tool'},el('strong',{textContent:n}),el('p',{textContent:d}),el('p',{textContent:x}),el('a',{href:u,target:'_blank',rel:'noopener',textContent:'الموقع الرسمي ↗'}))));
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{stop();document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b));$('#edit').hidden=b.dataset.tab!=='edit';$('#guide').hidden=b.dataset.tab!=='guide'});
+
+size();panel('clips');renderClips();renderColor();renderFx();renderOut();
+if(!gl)msg('جهازك ما يدعمش WebGL، الفلاتر ما هتشتغلش.');
+requestAnimationFrame(loop);
+</script>
+
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
